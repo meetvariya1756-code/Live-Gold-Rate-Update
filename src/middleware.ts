@@ -16,9 +16,45 @@ const PUBLIC = [
   '/privacy',
 ];
 
+function getPublicBaseUrl(req: NextRequest): string {
+  const fwdHost = req.headers.get('x-forwarded-host')?.split(',')[0].trim();
+  const host = req.headers.get('host')?.split(',')[0].trim();
+  const incomingHost = (fwdHost || host || '').toLowerCase();
+
+  if (incomingHost.includes('live-gold-feed.vennerwp.com')) {
+    return 'https://live-gold-feed.vennerwp.com';
+  }
+
+  const isLocalHost =
+    !incomingHost ||
+    incomingHost.startsWith('localhost') ||
+    incomingHost.startsWith('127.0.0.1') ||
+    incomingHost.startsWith('0.0.0.0');
+
+  if (!isLocalHost) {
+    const proto = req.headers.get('x-forwarded-proto')?.split(',')[0].trim() || 'https';
+    return `${proto}://${incomingHost}`;
+  }
+
+  // In production behind a reverse proxy (e.g. localhost:3088), use SHOPIFY_APP_URL
+  const envUrl = process.env.SHOPIFY_APP_URL?.trim().replace(/\/$/, '');
+  if (
+    process.env.NODE_ENV === 'production' &&
+    envUrl &&
+    !envUrl.includes('0.0.0.0') &&
+    !envUrl.includes('trycloudflare.com')
+  ) {
+    return envUrl;
+  }
+
+  return req.nextUrl.origin.replace('0.0.0.0', 'localhost');
+}
+
 export async function middleware(req: NextRequest) {
   const { pathname, searchParams } = req.nextUrl;
   if (PUBLIC.some((p) => pathname.startsWith(p))) return NextResponse.next();
+
+  const baseUrl = getPublicBaseUrl(req);
 
   const session = await verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value);
   if (session) {
@@ -26,7 +62,7 @@ export async function middleware(req: NextRequest) {
     if (pathname.startsWith('/admin') || pathname.startsWith('/api/admin')) {
       if (session.role !== 'admin') {
         if (pathname.startsWith('/api/')) return NextResponse.json({ error: 'Forbidden: Admin access required' }, { status: 403 });
-        return NextResponse.redirect(new URL('/', req.url));
+        return NextResponse.redirect(new URL('/', baseUrl));
       }
     }
     return NextResponse.next();
@@ -36,30 +72,18 @@ export async function middleware(req: NextRequest) {
   const shop = searchParams.get('shop');
   const isAuthed = searchParams.get('authed') === '1';
   if (shop && !pathname.startsWith('/api/') && !pathname.startsWith('/stores/') && !isAuthed) {
-    const incomingHost = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '').toLowerCase();
-    let appBase = process.env.SHOPIFY_APP_URL?.trim().replace(/\/$/, '') || '';
-    if (incomingHost.includes('live-gold-feed.vennerwp.com') || (appBase.includes('trycloudflare.com') && !incomingHost.includes('trycloudflare.com'))) {
-      appBase = 'https://live-gold-feed.vennerwp.com';
-    } else if (!appBase || appBase.includes('0.0.0.0')) {
-      appBase = req.headers.get('x-forwarded-host') && !req.headers.get('x-forwarded-host')?.includes('0.0.0.0')
-        ? `${req.headers.get('x-forwarded-proto') || 'https'}://${req.headers.get('x-forwarded-host')}`
-        : req.nextUrl.origin.replace('0.0.0.0', 'localhost');
-    }
-    const directAuthUrl = new URL('/api/auth/shopify-direct', appBase);
+    const directAuthUrl = new URL('/api/auth/shopify-direct', baseUrl);
     searchParams.forEach((val, key) => directAuthUrl.searchParams.set(key, val));
     return NextResponse.redirect(directAuthUrl);
   }
 
   if (pathname.startsWith('/api/')) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const url = req.nextUrl.clone();
-  if (pathname.startsWith('/admin')) {
-    url.pathname = '/admin/login';
-  } else {
-    url.pathname = '/login';
-    url.searchParams.set('next', pathname);
+  const loginUrl = new URL(pathname.startsWith('/admin') ? '/admin/login' : '/login', baseUrl);
+  if (!pathname.startsWith('/admin')) {
+    loginUrl.searchParams.set('next', pathname);
   }
-  return NextResponse.redirect(url);
+  return NextResponse.redirect(loginUrl);
 }
 
 export const config = { matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'] };
