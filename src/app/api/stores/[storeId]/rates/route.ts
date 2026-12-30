@@ -34,6 +34,12 @@ export const PUT = handler(async (req: NextRequest, { params }: Ctx<P>) => {
     for (const r of body.rates) {
       const rate = Number(r.rate);
       if (!Number.isFinite(rate) || rate < 0) throw new Error(`Invalid rate for ${r.key}`);
+      if (r.purity !== undefined && r.purity !== null) {
+        const purity = Number(r.purity);
+        if (!Number.isFinite(purity) || purity <= 0 || purity > 1) {
+          throw new Error(`Invalid purity for ${r.key}`);
+        }
+      }
       await c.query(
         `INSERT INTO metal_rates(store_id,key,label,metal,purity,rate,auto,sort,updated_at)
          VALUES($1,$2,COALESCE($3,$2),COALESCE($4,'gold'),COALESCE($5,1),$6,COALESCE($7,false),COALESCE($8,99),NOW())

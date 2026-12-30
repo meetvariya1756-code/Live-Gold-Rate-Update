@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, money, productNumericId, timeAgo } from '@/lib/client';
-import { deriveRates, MetalRate } from '@/lib/pricing';
+import { deriveRates, DEFAULT_METALS, MetalRate } from '@/lib/pricing';
 import { Field, Modal, Spinner, toast } from '@/components/ui';
 
 interface Store {
@@ -24,6 +24,8 @@ export default function StorePage() {
   const [busy, setBusy] = useState<string>('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [manualPurityKeys, setManualPurityKeys] = useState<Record<string, boolean>>({});
+  const [purityInputs, setPurityInputs] = useState<Record<string, string>>({});
 
   const loadStore = useCallback(() => {
     if (!storeId) return Promise.resolve();
@@ -43,7 +45,18 @@ export default function StorePage() {
       const r = await api<{ rates: MetalRate[] }>(`/api/stores/${storeId}/rates`);
       if (r?.rates) {
         setRates(r.rates);
-        setSavedRates(JSON.stringify(r.rates.map((x) => [x.key, x.rate, x.auto])));
+        setSavedRates(JSON.stringify(r.rates.map((x) => [x.key, x.rate, x.auto, x.purity])));
+        const customPurity: Record<string, boolean> = {};
+        const inputs: Record<string, string> = {};
+        for (const x of r.rates) {
+          const def = DEFAULT_METALS.find((m) => m.key === x.key);
+          if (def && Math.abs(x.purity - def.purity) > 0.00001) {
+            customPurity[x.key] = true;
+            inputs[x.key] = String(Number((x.purity * 100).toFixed(4)));
+          }
+        }
+        setManualPurityKeys(customPurity);
+        setPurityInputs(inputs);
       }
     } catch {}
   }, [storeId]);
@@ -79,7 +92,7 @@ export default function StorePage() {
   }, [running, storeId, loadStore]);
 
   const derived = useMemo(() => deriveRates(rates), [rates]);
-  const dirty = JSON.stringify(derived.map((x) => [x.key, x.rate, x.auto])) !== savedRates;
+  const dirty = JSON.stringify(derived.map((x) => [x.key, x.rate, x.auto, x.purity])) !== savedRates;
 
   const setRate = (key: string, patch: Partial<MetalRate>) =>
     setRates((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -89,10 +102,10 @@ export default function StorePage() {
     try {
       const res = await api(`/api/stores/${storeId}/rates`, {
         method: 'PUT',
-        body: { push, rates: derived.map((r) => ({ key: r.key, rate: Number(r.rate) || 0, auto: r.auto })) },
+        body: { push, rates: derived.map((r) => ({ key: r.key, rate: Number(r.rate) || 0, auto: r.auto, purity: Number(r.purity) })) },
       });
       setRates(res.rates);
-      setSavedRates(JSON.stringify(res.rates.map((x: MetalRate) => [x.key, x.rate, x.auto])));
+      setSavedRates(JSON.stringify(res.rates.map((x: MetalRate) => [x.key, x.rate, x.auto, x.purity])));
       toast(push ? 'Rates saved — updating Shopify prices…' : 'Rates saved');
       if (push) loadRuns();
     } catch (e: any) { toast(e.message, true); }
@@ -268,6 +281,8 @@ export default function StorePage() {
           <div className="grid g3">
             {derived.map((r) => {
               const isBase = baseKeys.has(r.key);
+              const defPurity = DEFAULT_METALS.find((m) => m.key === r.key)?.purity;
+              const isManualPurity = !!manualPurityKeys[r.key];
               return (
                 <Field
                   key={r.key}
@@ -276,9 +291,65 @@ export default function StorePage() {
                   suffix={store.currency}
                   hint={
                     r.auto ? (
-                      <>Auto · {(r.purity * 100).toFixed(2)}% purity · <button className="link small" onClick={() => setRate(r.key, { auto: false })}>set manually</button></>
+                      <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+                        <span>Auto ·</span>
+                        {isManualPurity ? (
+                          <>
+                            <input
+                              type="number"
+                              min={0.01}
+                              max={100}
+                              step="0.01"
+                              aria-label={`${r.label} purity percentage`}
+                              value={purityInputs[r.key] ?? String(Number((r.purity * 100).toFixed(4)))}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                setPurityInputs((p) => ({ ...p, [r.key]: raw }));
+                                const pctVal = Number(raw);
+                                if (Number.isFinite(pctVal) && pctVal > 0 && pctVal <= 100) {
+                                  setRate(r.key, { purity: pctVal / 100 });
+                                }
+                              }}
+                              onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                              style={{ width: 68, padding: '2px 6px', fontSize: 12, height: 24 }}
+                            />
+                            <span>% purity</span>
+                            <button
+                              type="button"
+                              className="link small"
+                              onClick={() => {
+                                setManualPurityKeys((m) => ({ ...m, [r.key]: false }));
+                                setPurityInputs((p) => {
+                                  const next = { ...p };
+                                  delete next[r.key];
+                                  return next;
+                                });
+                                if (defPurity !== undefined) setRate(r.key, { purity: defPurity });
+                              }}
+                            >
+                              auto purity
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <span>{(r.purity * 100).toFixed(2)}% purity</span>
+                            <button
+                              type="button"
+                              className="link small"
+                              onClick={() => {
+                                setManualPurityKeys((m) => ({ ...m, [r.key]: true }));
+                                setPurityInputs((p) => ({ ...p, [r.key]: String(Number((r.purity * 100).toFixed(4))) }));
+                              }}
+                            >
+                              edit purity
+                            </button>
+                          </>
+                        )}
+                        <span>·</span>
+                        <button type="button" className="link small" onClick={() => setRate(r.key, { auto: false })}>set rate manually</button>
+                      </span>
                     ) : !isBase ? (
-                      <>Manual · <button className="link small" onClick={() => setRate(r.key, { auto: true })}>use auto</button></>
+                      <>Manual · <button type="button" className="link small" onClick={() => setRate(r.key, { auto: true })}>use auto</button></>
                     ) : 'Base rate — other purities derive from this'
                   }
                 >

@@ -112,6 +112,16 @@ export function stonesTotal(stones: Stone[] | undefined, type?: Stone['type']) {
   );
 }
 
+function stoneDetail(stones: Stone[] | undefined, type: 'diamond' | 'gemstone'): string | undefined {
+  const parts = (stones || [])
+    .filter((s) => (type === 'diamond' ? s.type === 'diamond' : s.type !== 'diamond') && num(s.carat) > 0 && num(s.pricePerCarat) > 0)
+    .map((s) => {
+      const calc = `${num(s.carat)} ct × ${round2(num(s.pricePerCarat))}/ct`;
+      return s.name?.trim() ? `${s.name.trim()} · ${calc}` : calc;
+    });
+  return parts.length ? parts.join(' + ') : undefined;
+}
+
 export function calculatePrice(cfg: VariantConfigInput, rates: MetalRate[], roundStep = 1): PriceResult {
   const rate = rates.find((r) => r.key === cfg.metal_key);
   const ratePerGram = num(rate?.rate);
@@ -151,8 +161,10 @@ export function calculatePrice(cfg: VariantConfigInput, rates: MetalRate[], roun
     },
     { code: 'making', label: 'Making charges', amount: round2(making + wastage + labour + markup) },
   ];
-  if (diamond) lines.push({ code: 'diamond', label: 'Diamond', amount: diamond });
-  if (gemstone) lines.push({ code: 'gemstone', label: 'Gemstone', amount: gemstone });
+  const diamondDetail = stoneDetail(cfg.stones, 'diamond');
+  const gemstoneDetail = stoneDetail(cfg.stones, 'gemstone');
+  if (diamond) lines.push({ code: 'diamond', label: 'Diamond', amount: diamond, ...(diamondDetail ? { detail: diamondDetail } : {}) });
+  if (gemstone) lines.push({ code: 'gemstone', label: 'Gemstone', amount: gemstone, ...(gemstoneDetail ? { detail: gemstoneDetail } : {}) });
   if (other) lines.push({ code: 'other', label: 'Other charges', amount: other });
   lines.push({ code: 'gst', label: `GST (${gst_pct}%)`, amount: gst });
 
