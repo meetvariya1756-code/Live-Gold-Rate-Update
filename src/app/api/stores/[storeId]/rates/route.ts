@@ -42,9 +42,9 @@ export const PUT = handler(async (req: NextRequest, { params }: Ctx<P>) => {
       }
       await c.query(
         `INSERT INTO metal_rates(store_id,key,label,metal,purity,rate,auto,sort,updated_at)
-         VALUES($1,$2,COALESCE($3,$2),COALESCE($4,'gold'),COALESCE($5,1),$6,COALESCE($7,false),COALESCE($8,99),NOW())
+         VALUES($1,$2,COALESCE($3,$2),COALESCE($4,'gold'),COALESCE($5::numeric,1.0),$6,COALESCE($7,false),COALESCE($8,99),NOW())
          ON CONFLICT (store_id,key) DO UPDATE SET rate=EXCLUDED.rate,
-           label=COALESCE($3,metal_rates.label), purity=COALESCE($5,metal_rates.purity),
+           label=COALESCE($3,metal_rates.label), purity=COALESCE($5::numeric,metal_rates.purity),
            auto=COALESCE($7,metal_rates.auto), updated_at=NOW()`,
         [id, r.key, r.label ?? null, r.metal ?? null, r.purity ?? null, rate, typeof r.auto === 'boolean' ? r.auto : null, r.sort ?? null],
       );
